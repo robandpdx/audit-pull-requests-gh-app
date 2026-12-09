@@ -35,8 +35,10 @@ Resources:
       MemorySize: 256
       Timeout: 29
       Policies:
-        - DynamoDBWritePolicy:
-            TableName: !Ref AuditTable
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
       Environment:
         Variables:
           APP_ID: !Ref GitHubAppId
