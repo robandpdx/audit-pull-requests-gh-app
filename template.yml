@@ -1,0 +1,61 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Audit merged GitHub pull request commits
+
+Parameters:
+  GitHubAppId:
+    Type: String
+    Description: GitHub App ID
+  GitHubSecretArn:
+    Type: String
+    Description: Secrets Manager secret ARN containing private_key and webhook_secret
+
+Resources:
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: commit_sha
+          AttributeType: S
+      KeySchema:
+        - AttributeName: commit_sha
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  Webhooks:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: handler.webhooks
+      Runtime: nodejs22.x
+      MemorySize: 256
+      Timeout: 29
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AuditTable.Arn
+      Environment:
+        Variables:
+          APP_ID: !Ref GitHubAppId
+          PRIVATE_KEY: !Sub "{{resolve:secretsmanager:${GitHubSecretArn}:SecretString:private_key}}"
+          WEBHOOK_SECRET: !Sub "{{resolve:secretsmanager:${GitHubSecretArn}:SecretString:webhook_secret}}"
+          TABLE_NAME: !Ref AuditTable
+          NODE_ENV: production
+      Events:
+        GitHubWebhook:
+          Type: HttpApi
+          Properties:
+            Path: /api/github/webhooks
+            Method: POST
+
+Outputs:
+  WebhooksUrl:
+    Description: Configure this URL in the GitHub App webhook settings
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api/github/webhooks"
+  AuditTableName:
+    Value: !Ref AuditTable
