@@ -2,3 +2,5 @@ node_modules/
 .aws-sam/
 samconfig.toml
 .env
+.envrc
+

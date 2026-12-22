@@ -51,13 +51,23 @@ export function createApp({ client = dynamodb, tableName = process.env.TABLE_NAM
         throw new Error("Merged pull request or table configuration is incomplete");
       }
 
+      const repositoryId = context.payload.repository?.id;
+      if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+        throw new Error("Merged pull request is missing a valid repository ID");
+      }
+
       const { owner, repo } = context.repo();
       const commits = await landedCommits(context.octokit, owner, repo, pull);
       for (const commit of commits) {
         await client.send(new PutCommand({
           TableName: tableName,
           Item: {
+            repository_id: repositoryId,
+            pr_commit_key: `${pull.number}#${commit.sha}`,
             commit_sha: commit.sha,
+            organization_name: owner,
+            repository_name: repo,
+            parent_commits: commit.parents.map(({ sha }) => sha),
             pr_number: pull.number,
             pr_title: pull.title,
             merged_at: pull.merged_at,

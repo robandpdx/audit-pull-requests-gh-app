@@ -3,26 +3,44 @@ Transform: AWS::Serverless-2016-10-31
 Description: Audit merged GitHub pull request commits
 
 Parameters:
-  GitHubAppId:
+  githubAppSecretArn:
     Type: String
-    Description: GitHub App ID
-  GitHubSecretArn:
-    Type: String
-    Description: Secrets Manager secret ARN containing private_key and webhook_secret
+    Description: ARN of an existing Secrets Manager JSON secret containing APP_ID, WEBHOOK_SECRET, and PRIVATE_KEY
 
 Resources:
-  AuditTable:
+  RepositoryAuditTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - AttributeName: commit_sha
+        - AttributeName: repository_id
+          AttributeType: N
+        - AttributeName: pr_commit_key
+          AttributeType: S
+        - AttributeName: organization_name
+          AttributeType: S
+        - AttributeName: repository_name
+          AttributeType: S
+        - AttributeName: merged_at
           AttributeType: S
       KeySchema:
-        - AttributeName: commit_sha
+        - AttributeName: repository_id
           KeyType: HASH
+        - AttributeName: pr_commit_key
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: OrganizationRepositoryMergedAt
+          KeySchema:
+            - AttributeName: organization_name
+              KeyType: HASH
+            - AttributeName: repository_name
+              KeyType: RANGE
+            - AttributeName: merged_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
@@ -31,20 +49,21 @@ Resources:
     Properties:
       CodeUri: .
       Handler: handler.webhooks
-      Runtime: nodejs22.x
+      Runtime: nodejs26.x
       MemorySize: 256
       Timeout: 29
       Policies:
         - Statement:
             - Effect: Allow
               Action: dynamodb:PutItem
-              Resource: !GetAtt AuditTable.Arn
+              Resource: !GetAtt RepositoryAuditTable.Arn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref githubAppSecretArn
       Environment:
         Variables:
-          APP_ID: !Ref GitHubAppId
-          PRIVATE_KEY: !Sub "{{resolve:secretsmanager:${GitHubSecretArn}:SecretString:private_key}}"
-          WEBHOOK_SECRET: !Sub "{{resolve:secretsmanager:${GitHubSecretArn}:SecretString:webhook_secret}}"
-          TABLE_NAME: !Ref AuditTable
+          GITHUB_APP_SECRET_ARN: !Ref githubAppSecretArn
+          TABLE_NAME: !Ref RepositoryAuditTable
           NODE_ENV: production
       Events:
         GitHubWebhook:
@@ -58,4 +77,4 @@ Outputs:
     Description: Configure this URL in the GitHub App webhook settings
     Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api/github/webhooks"
   AuditTableName:
-    Value: !Ref AuditTable
+    Value: !Ref RepositoryAuditTable

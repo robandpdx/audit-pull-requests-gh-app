@@ -48,9 +48,10 @@ function setup({ merge, compared = [], parents = {}, associations = {}, merged =
     html_url: "https://github.com/example/repo/pull/42", merge_commit_sha: merge.sha,
     head: { ref: "feature" }, base: { ref: "main" },
   };
+  const payload = { pull_request: pull, repository: { id: 123 } };
   return {
-    writes, calls, pull,
-    run: () => handler({ payload: { pull_request: pull }, octokit, repo: () => ({ owner: "example", repo: "repo" }) }),
+    writes, calls, payload,
+    run: () => handler({ payload, octokit, repo: () => ({ owner: "example", repo: "repo" }) }),
   };
 }
 
@@ -72,13 +73,46 @@ test("records only commits introduced by a merge and the merge commit", async ()
   assert.deepEqual(fixture.writes[0], {
     TableName: "audit",
     Item: {
-      commit_sha: "one", pr_number: 42, pr_title: "Test PR",
+      repository_id: 123, pr_commit_key: "42#one",
+      commit_sha: "one", organization_name: "example", repository_name: "repo",
+      parent_commits: ["base"], pr_number: 42, pr_title: "Test PR",
       merged_at: "2026-01-01T00:00:00Z",
       pr_html_url: "https://github.com/example/repo/pull/42",
       merge_commit_sha: "merge", commit_message: "First",
       source_branch: "feature", target_branch: "main",
     },
   });
+  assert.deepEqual(fixture.writes.map(({ Item }) => Item.parent_commits), [
+    ["base"], ["one"], ["base", "head"],
+  ]);
+});
+
+test("keeps the same SHA distinct across PRs and repositories but stable on redelivery", async () => {
+  const fixture = setup({ merge: commit("shared", []) });
+  await fixture.run();
+  await fixture.run();
+  fixture.payload.pull_request.number = 43;
+  await fixture.run();
+  fixture.payload.pull_request.number = 42;
+  fixture.payload.repository.id = 456;
+  await fixture.run();
+  assert.deepEqual(fixture.writes.map(({ Item }) => [Item.repository_id, Item.pr_commit_key]), [
+    [123, "42#shared"], [123, "42#shared"], [123, "43#shared"], [456, "42#shared"],
+  ]);
+});
+
+test("rejects merged deliveries without a repository ID before looking up commits", async () => {
+  const fixture = setup({ merge: commit("merge", []) });
+  delete fixture.payload.repository;
+  await assert.rejects(fixture.run(), /valid repository ID/);
+  assert.deepEqual(fixture.calls, []);
+  assert.deepEqual(fixture.writes, []);
+});
+
+test("records an empty parent list for a root commit", async () => {
+  const fixture = setup({ merge: commit("root", []) });
+  await fixture.run();
+  assert.deepEqual(fixture.writes.map(({ Item }) => Item.parent_commits), [[]]);
 });
 
 test("records only the squash commit, not source branch commits", async () => {
@@ -135,7 +169,7 @@ test("propagates write failures so delivery can be retried", async () => {
   });
   const fixture = setup({ merge: commit("squash", []) });
   await assert.rejects(handler({
-    payload: { pull_request: fixture.pull },
+    payload: fixture.payload,
     repo: () => ({ owner: "example", repo: "repo" }),
     octokit: { rest: { repos: { async getCommit() { return { data: commit("squash", []) }; } } } },
   }), /write failed/);
