@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Audit merged GitHub pull request commits
+
+Parameters:
+  githubAppSecretArn:
+    Type: String
+    Description: ARN of an existing Secrets Manager JSON secret containing APP_ID, WEBHOOK_SECRET, and PRIVATE_KEY
+
+Resources:
+  RepositoryAuditTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: repository_id
+          AttributeType: N
+        - AttributeName: pr_commit_key
+          AttributeType: S
+        - AttributeName: organization_name
+          AttributeType: S
+        - AttributeName: repository_name
+          AttributeType: S
+        - AttributeName: merged_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: repository_id
+          KeyType: HASH
+        - AttributeName: pr_commit_key
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: OrganizationRepositoryMergedAt
+          KeySchema:
+            - AttributeName: organization_name
+              KeyType: HASH
+            - AttributeName: repository_name
+              KeyType: RANGE
+            - AttributeName: merged_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  Webhooks:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: handler.webhooks
+      Runtime: nodejs26.x
+      MemorySize: 256
+      Timeout: 29
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt RepositoryAuditTable.Arn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref githubAppSecretArn
+      Environment:
+        Variables:
+          GITHUB_APP_SECRET_ARN: !Ref githubAppSecretArn
+          TABLE_NAME: !Ref RepositoryAuditTable
+          NODE_ENV: production
+      Events:
+        GitHubWebhook:
+          Type: HttpApi
+          Properties:
+            Path: /api/github/webhooks
+            Method: POST
+
+Outputs:
+  WebhooksUrl:
+    Description: Configure this URL in the GitHub App webhook settings
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api/github/webhooks"
+  AuditTableName:
+    Value: !Ref RepositoryAuditTable

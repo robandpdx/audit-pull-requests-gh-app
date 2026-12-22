@@ -1,0 +1,27 @@
+{
+  "name": "audit-pull-requests-gh-app",
+  "version": "1.0.0",
+  "description": "Audit commits from merged GitHub pull requests in DynamoDB",
+  "main": "app.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/robandpdx/audit-pull-requests-gh-app.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1184.0",
+    "@aws-sdk/client-secrets-manager": "^3.1185.0",
+    "@aws-sdk/lib-dynamodb": "^3.1184.0",
+    "@probot/adapter-aws-lambda-serverless": "^5.0.1",
+    "probot": "^14.3.7"
+  }
+}
